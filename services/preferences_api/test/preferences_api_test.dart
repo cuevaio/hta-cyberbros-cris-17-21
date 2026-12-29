@@ -230,6 +230,41 @@ void main() {
     expect(fixture.rows.containsKey('other'), isTrue);
   });
 
+  test('una referencia dañada no impide consultar ni olvidar', () async {
+    await call(
+      'PUT',
+      token: 'token-ana',
+      body: {'consent': true, 'conditions': _conditions},
+    );
+    (fixture.rows.values.single['metadata'] as Map)['rutealoPreviousId'] =
+        '../bad';
+    expect((await call('GET', token: 'token-ana')).$1, 200);
+    expect((await call('DELETE', token: 'token-ana')).$1, 200);
+    expect(fixture.rows, isEmpty);
+  });
+
+  test(
+    'un reintento conserva la copia legible si la nueva quedó dañada',
+    () async {
+      Future<(int, Map<String, Object?>)> save() => call(
+        'PUT',
+        token: 'token-ana',
+        body: {'consent': true, 'conditions': _conditions},
+      );
+      await save();
+      final original = fixture.rows.keys.single;
+      fixture.mode = FixtureMode.failingDeletes;
+      expect((await save()).$1, 503);
+      fixture.mode = FixtureMode.noIds;
+      (fixture.rows.values.last['metadata'] as Map)['rutealoConditions'] = null;
+      expect((await save()).$1, 503);
+      expect(fixture.rows.keys.single, original);
+      fixture.mode = FixtureMode.normal;
+      expect((await save()).$1, 200);
+      expect(fixture.rows, hasLength(1));
+    },
+  );
+
   test('si el borrado falla, olvidar no se confirma', () async {
     await call(
       'PUT',

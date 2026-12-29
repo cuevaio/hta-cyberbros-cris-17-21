@@ -64,7 +64,7 @@ final class _Record {
   /// `null` si el registro existe pero sus condiciones no son legibles.
   final TripConditions? conditions;
   final String? updatedAt;
-  final String? previousId;
+  final Object? previousId;
   final bool ownedTrip;
 }
 
@@ -161,20 +161,27 @@ final class AtomicMemoryStore {
   }
 
   Future<void> save(String subject, TripConditions conditions) async {
-    final previous = await _byExternalId(subject);
+    var previous = await _byExternalId(subject);
     // Si falló el borrado tras guardar, resolverlo antes de crear otra copia.
     // Nunca borrar por un id de los metadatos sin comprobar su procedencia.
     final pending = previous?.previousId;
     if (previous != null && pending != null && pending != previous.id) {
-      if (!previous.ownedTrip || previous.conditions == null) {
+      if (pending is! String ||
+          !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(pending)) {
         throw const MemoryUnavailable('invalid_predecessor');
       }
       final older = await _byId(subject, pending);
       if (older != null) {
-        if (older.id != pending || !older.ownedTrip) {
+        if (!previous.ownedTrip || older.id != pending || !older.ownedTrip) {
           throw const MemoryUnavailable('invalid_predecessor');
         }
-        await _deleteConfirmed(subject, pending);
+        // La corrección interrumpida nunca se confirmó. Conservar el original
+        // hasta verificar la nueva escritura, incluso si el reintento falla.
+        if (older.conditions == null) {
+          throw const MemoryUnavailable('invalid_record');
+        }
+        await _deleteConfirmed(subject, previous.id);
+        previous = older;
       }
     }
 
@@ -302,12 +309,7 @@ final class AtomicMemoryStore {
         metadata is Map &&
         metadata['externalId'] == externalId;
     final previousId = metadata is Map ? metadata['rutealoPreviousId'] : null;
-    if (previousId != null &&
-        (previousId is! String ||
-            !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(previousId))) {
-      throw const MemoryUnavailable('invalid_predecessor');
-    }
-    return _Record(id, conditions, updatedAt, previousId as String?, ownedTrip);
+    return _Record(id, conditions, updatedAt, previousId, ownedTrip);
   }
 
   static Set<String> _confirmedIds(String body) {
