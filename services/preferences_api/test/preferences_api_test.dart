@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -145,6 +146,66 @@ void main() {
     expect(fixture.rows, hasLength(1));
     expect((await call('GET', token: 'token-ana')).$2['conditions'], corrected);
     expect(fixture.rows.values.single['content'], contains('no acepta'));
+  });
+
+  test(
+    'cuatro PUT simultáneos dejan una sola versión y se puede olvidar',
+    () async {
+      final writes = await Future.wait([
+        for (final budget in [500, 600, 700, 800])
+          call(
+            'PUT',
+            token: 'token-ana',
+            body: {
+              'consent': true,
+              'conditions': {..._conditions, 'budgetCents': budget},
+            },
+          ),
+      ]);
+
+      expect(fixture.rows, hasLength(1));
+      expect(writes.map((result) => result.$1), everyElement(200));
+      final (_, recalled) = await call('GET', token: 'token-ana');
+      expect(recalled['conditions'], writes.last.$2['conditions']);
+      expect((await call('DELETE', token: 'token-ana')).$2, {
+        'status': 'deleted',
+      });
+      expect(fixture.rows, isEmpty);
+    },
+  );
+
+  test('olvidar espera al PUT fallido sin bloquear otra cuenta', () async {
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final reads = <String>[];
+    final store = AtomicMemoryStore(
+      baseUrl: Uri.parse('http://127.0.0.1'),
+      apiKey: fixture.apiKey,
+      client: MockClient((request) async {
+        reads.add(request.url.queryParameters['user_id']!);
+        if (reads.length == 1) {
+          started.complete();
+          await release.future;
+          return http.Response('{}', 503);
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+    final saving = expectLater(
+      store.save('ana', TripConditions.tryParse(_conditions)!),
+      throwsA(isA<MemoryUnavailable>()),
+    );
+    await started.future;
+    final forgetting = store.forget('ana');
+    try {
+      expect(await store.forget('beto'), isFalse);
+      expect(reads, ['ana', 'beto']);
+    } finally {
+      release.complete();
+    }
+    await saving;
+    expect(await forgetting, isFalse);
+    expect(reads, ['ana', 'beto', 'ana']);
   });
 
   test('sin ids confirmados no informa éxito ni borra lo anterior', () async {

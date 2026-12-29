@@ -96,14 +96,18 @@ final class AtomicMemoryStore {
     http.Client? client,
     this.timeout = const Duration(seconds: 2),
   }) : _client = client ?? http.Client(),
+       _writes = {},
        _remaining = null;
 
   AtomicMemoryStore._request(AtomicMemoryStore source, this._remaining)
     : baseUrl = source.baseUrl,
       apiKey = source.apiKey,
       timeout = source.timeout,
+      _writes = source._writes,
       _client = source._client;
 
+  // Compartir la cola entre solicitudes, pero conservar el plazo de cada una.
+  final Map<String, Completer<void>> _writes;
   final Duration Function()? _remaining;
 
   /// El plazo pertenece a una solicitud, incluso si se comparte el cliente.
@@ -160,7 +164,27 @@ final class AtomicMemoryStore {
     );
   }
 
-  Future<void> save(String subject, TripConditions conditions) async {
+  Future<T> _serialize<T>(
+    String subject,
+    Future<T> Function() operation,
+  ) async {
+    final previous = _writes[subject];
+    final turn = Completer<void>();
+    _writes[subject] = turn;
+    try {
+      if (previous != null) await previous.future;
+      // _send comprueba el plazo antes de la primera lectura tras la espera.
+      return await operation();
+    } finally {
+      if (_writes[subject] == turn) _writes.remove(subject);
+      turn.complete();
+    }
+  }
+
+  Future<void> save(String subject, TripConditions conditions) =>
+      _serialize(subject, () => _save(subject, conditions));
+
+  Future<void> _save(String subject, TripConditions conditions) async {
     final previous = await _byExternalId(subject);
     // Comprobar la cadena antes de escribir. Reservar una de las tres
     // plazas de forget para el nuevo registro si falla otro borrado.
@@ -245,7 +269,10 @@ final class AtomicMemoryStore {
 
   /// Borra el recuerdo. Devuelve `false` si no había nada guardado y `true`
   /// solo cuando se comprobó que ya no existe.
-  Future<bool> forget(String subject) async {
+  Future<bool> forget(String subject) =>
+      _serialize(subject, () => _forget(subject));
+
+  Future<bool> _forget(String subject) async {
     var deleted = false;
     // Si quedaran copias de un intento anterior, se borran todas (hasta 3).
     for (var attempt = 0; ; attempt++) {

@@ -28,8 +28,11 @@ seguida y total, taxi puente y prioridad) en [Atomic Memory](https://docs.atomic
   el registro más reciente. El reintento comprueba el reemplazo antes de borrar las copias,
   de la más antigua a la más nueva. Si ya hay tres, primero libera la más antigua
   siempre que quede otra legible; si falla, responde `503` sin crear una cuarta.
-  No garantiza la recuperación de copias anteriores a este cambio
-  ni de escrituras concurrentes. El plazo impide iniciar pasos nuevos, pero una operación
+  Una instancia de `AtomicMemoryStore` procesa los PUT y DELETE de cada cuenta en orden
+  de llegada al almacén. La espera cuenta para el plazo total. Las demás cuentas y los
+  GET no esperan; una lectura puede ver una corrección aún sin confirmar.
+  No se garantiza la recuperación de copias previas ni se coordinan instancias distintas.
+  El plazo impide iniciar pasos nuevos, pero una operación
   ya enviada puede completarse en el servidor.
 * **La clave no sale a otro destino:** ninguna solicitud sigue redirecciones (un `3xx` es un fallo).
   La URL de Atomic Memory debe ser HTTPS (HTTP solo hacia `127.0.0.1`/`localhost`), sin
