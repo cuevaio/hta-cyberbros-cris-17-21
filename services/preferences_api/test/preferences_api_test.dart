@@ -199,10 +199,35 @@ void main() {
       )).$1,
       200,
     );
+    expect(fixture.rows, hasLength(1));
     expect((await call('DELETE', token: 'token-ana')).$2, {
       'status': 'deleted',
     });
     expect(fixture.rows, isEmpty);
+  });
+
+  test('no borra un registro ajeno a las condiciones al reintentar', () async {
+    await call(
+      'PUT',
+      token: 'token-ana',
+      body: {'consent': true, 'conditions': _conditions},
+    );
+    final current = fixture.rows.values.single;
+    (current['metadata'] as Map)['rutealoPreviousId'] = 'other';
+    fixture.rows['other'] = {
+      'id': 'other',
+      'user_id': current['user_id'],
+      'source_site': 'unrelated',
+      'metadata': {'externalId': 'other'},
+    };
+    final (status, _) = await call(
+      'PUT',
+      token: 'token-ana',
+      body: {'consent': true, 'conditions': _conditions},
+    );
+    expect(status, 503);
+    expect(fixture.rows, hasLength(2));
+    expect(fixture.rows.containsKey('other'), isTrue);
   });
 
   test('si el borrado falla, olvidar no se confirma', () async {

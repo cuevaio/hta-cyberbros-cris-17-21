@@ -51,13 +51,21 @@ final class StoredConditions {
 
 /// Registro de memoria ya validado.
 final class _Record {
-  const _Record(this.id, this.conditions, this.updatedAt);
+  const _Record(
+    this.id,
+    this.conditions,
+    this.updatedAt,
+    this.previousId,
+    this.ownedTrip,
+  );
 
   final String id;
 
   /// `null` si el registro existe pero sus condiciones no son legibles.
   final TripConditions? conditions;
   final String? updatedAt;
+  final String? previousId;
+  final bool ownedTrip;
 }
 
 /// Guarda un único recuerdo por cuenta con las condiciones de viaje, usando
@@ -154,6 +162,21 @@ final class AtomicMemoryStore {
 
   Future<void> save(String subject, TripConditions conditions) async {
     final previous = await _byExternalId(subject);
+    // Si falló el borrado tras guardar, resolverlo antes de crear otra copia.
+    // Nunca borrar por un id de los metadatos sin comprobar su procedencia.
+    final pending = previous?.previousId;
+    if (previous != null && pending != null && pending != previous.id) {
+      if (!previous.ownedTrip || previous.conditions == null) {
+        throw const MemoryUnavailable('invalid_predecessor');
+      }
+      final older = await _byId(subject, pending);
+      if (older != null) {
+        if (older.id != pending || !older.ownedTrip) {
+          throw const MemoryUnavailable('invalid_predecessor');
+        }
+        await _deleteConfirmed(subject, pending);
+      }
+    }
 
     final response = await _send('POST', '/v1/memories/ingest/quick', {
       'user_id': subject,
@@ -163,6 +186,7 @@ final class AtomicMemoryStore {
       'content_class': 'summary',
       'metadata': {
         'externalId': externalId,
+        if (previous != null) 'rutealoPreviousId': previous.id,
         'rutealoConditions': conditions.toJson(),
       },
     });
@@ -271,7 +295,19 @@ final class AtomicMemoryStore {
       final String value => value,
       _ => null,
     };
-    return _Record(id, conditions, updatedAt);
+    final metadata = record['metadata'];
+    final ownedTrip =
+        owner == subject &&
+        record['source_site'] == sourceSite &&
+        metadata is Map &&
+        metadata['externalId'] == externalId;
+    final previousId = metadata is Map ? metadata['rutealoPreviousId'] : null;
+    if (previousId != null &&
+        (previousId is! String ||
+            !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(previousId))) {
+      throw const MemoryUnavailable('invalid_predecessor');
+    }
+    return _Record(id, conditions, updatedAt, previousId as String?, ownedTrip);
   }
 
   static Set<String> _confirmedIds(String body) {
