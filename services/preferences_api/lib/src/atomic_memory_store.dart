@@ -87,7 +87,22 @@ final class AtomicMemoryStore {
     required this.apiKey,
     http.Client? client,
     this.timeout = const Duration(seconds: 2),
-  }) : _client = client ?? http.Client();
+  }) : _client = client ?? http.Client(),
+       _remaining = null;
+
+  AtomicMemoryStore._request(AtomicMemoryStore source, this._remaining)
+    : baseUrl = source.baseUrl,
+      apiKey = source.apiKey,
+      timeout = source.timeout,
+      _client = source._client;
+
+  final Duration Function()? _remaining;
+
+  /// El plazo pertenece a una solicitud, incluso si se comparte el cliente.
+  AtomicMemoryStore withDeadline(Duration deadline) {
+    final clock = Stopwatch()..start();
+    return AtomicMemoryStore._request(this, () => deadline - clock.elapsed);
+  }
 
   /// Lee `ATOMICMEMORY_API_URL` y `ATOMICMEMORY_API_KEY`. Si faltan las dos,
   /// la memoria queda apagada sin aviso; si falta una o la URL no pasa
@@ -173,7 +188,9 @@ final class AtomicMemoryStore {
     }
 
     final current = await _byExternalId(subject);
-    if (current == null || current.id != newId) {
+    if (current == null ||
+        current.id != newId ||
+        !_same(current.conditions, conditions)) {
       throw const MemoryUnavailable('readback_mismatch');
     }
   }
@@ -284,6 +301,10 @@ final class AtomicMemoryStore {
     Map<String, Object?>? body,
     String? subject,
   ]) async {
+    // Future.timeout no cancela el trabajo pendiente. No iniciar otro paso
+    // (en particular POST o DELETE) una vez agotado el plazo de la ruta.
+    final remaining = _remaining?.call() ?? timeout;
+    if (remaining <= Duration.zero) throw const MemoryUnavailable('timeout');
     final uri = baseUrl.replace(
       path: '${baseUrl.path}$path',
       queryParameters: subject == null ? null : {'user_id': subject},
@@ -301,7 +322,7 @@ final class AtomicMemoryStore {
       response = await _client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(timeout);
+          .timeout(remaining < timeout ? remaining : timeout);
     } on TimeoutException {
       throw const MemoryUnavailable('timeout');
     } catch (_) {

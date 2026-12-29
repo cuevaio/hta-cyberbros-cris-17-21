@@ -66,7 +66,7 @@ final class FirebaseIdentityVerifier implements IdentityVerifier {
       throw const IdentityUnavailable();
     }
     final status = response.statusCode;
-    if (status >= 500 || (status >= 300 && status < 400)) {
+    if (status == 429 || status >= 500 || (status >= 300 && status < 400)) {
       throw const IdentityUnavailable();
     }
     if (status != 200) return null;

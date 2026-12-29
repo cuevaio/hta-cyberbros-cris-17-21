@@ -34,7 +34,7 @@ Handler createPreferencesHandler({
   Set<String> allowedOrigins = const {},
   Duration deadline = const Duration(seconds: 5),
 }) {
-  Future<Response> route(Request request) async {
+  Future<Response> route(Request request, AtomicMemoryStore? store) async {
     final path = request.url.path;
     if (path == 'health' && request.method == 'GET') {
       return _json(200, {'status': 'ok', 'memory': store != null});
@@ -108,7 +108,10 @@ Handler createPreferencesHandler({
     }
     Response response;
     try {
-      response = await route(request).timeout(deadline);
+      response = await route(
+        request,
+        store?.withDeadline(deadline),
+      ).timeout(deadline);
     } on TimeoutException {
       response = _json(503, {'error': 'MEMORY_UNAVAILABLE'});
     }

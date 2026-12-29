@@ -236,6 +236,91 @@ void main() {
     });
   });
 
+  test(
+    'un DELETE vencido antes de acceder al servicio no envía solicitudes',
+    () async {
+      final methods = <String>[];
+      final store = AtomicMemoryStore(
+        baseUrl: Uri.parse('http://127.0.0.1'),
+        apiKey: fixture.apiKey,
+        client: MockClient((request) async {
+          methods.add(request.method);
+          return http.Response('{}', 404);
+        }),
+      ).withDeadline(Duration.zero);
+      await expectLater(store.forget('ana'), throwsA(isA<MemoryUnavailable>()));
+      expect(methods, isEmpty);
+    },
+  );
+
+  test(
+    'un mismo id con condiciones distintas no confirma la corrección',
+    () async {
+      var ingested = false;
+      final changed = createPreferencesHandler(
+        identity: identity,
+        store: AtomicMemoryStore(
+          baseUrl: Uri.parse('http://127.0.0.1'),
+          apiKey: fixture.apiKey,
+          client: MockClient((request) async {
+            if (request.method == 'POST') {
+              ingested = true;
+              return http.Response('{"stored_memory_ids":["a"]}', 201);
+            }
+            if (!ingested) return http.Response('{}', 404);
+            final byId = request.url.path.endsWith('/memories/a');
+            return http.Response(
+              jsonEncode({
+                'id': 'a',
+                'user_id': memorySubjectFor('uid-ana'),
+                'metadata': {
+                  'rutealoConditions': byId
+                      ? _conditions
+                      : {..._conditions, 'budgetCents': 600},
+                },
+              }),
+              200,
+            );
+          }),
+        ),
+      );
+      final (status, body) = await call(
+        'PUT',
+        token: 'token-ana',
+        body: {'consent': true, 'conditions': _conditions},
+        using: changed,
+      );
+      expect(status, 503);
+      expect(body['error'], 'MEMORY_UNAVAILABLE');
+    },
+  );
+
+  test('un PUT vencido no inicia la escritura después de la lectura', () async {
+    final methods = <String>[];
+    final slow = createPreferencesHandler(
+      identity: identity,
+      store: AtomicMemoryStore(
+        baseUrl: Uri.parse('http://127.0.0.1'),
+        apiKey: fixture.apiKey,
+        client: MockClient((request) async {
+          methods.add(request.method);
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          return http.Response('{}', 404);
+        }),
+      ),
+      deadline: const Duration(milliseconds: 50),
+    );
+    final (status, _) = await call(
+      'PUT',
+      token: 'token-ana',
+      body: {'consent': true, 'conditions': _conditions},
+      using: slow,
+    );
+    expect(status, 503);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(methods, ['GET']);
+  });
+
   test('el plazo total corta la solicitud completa', () async {
     fixture
       ..mode = FixtureMode.hanging
@@ -531,6 +616,13 @@ void main() {
         ],
       }).verify('abc');
       expect(uid, 'uid-ana');
+    });
+
+    test('un límite de Firebase no invalida la sesión', () {
+      expect(
+        verifier(429, {}).verify('abc'),
+        throwsA(isA<IdentityUnavailable>()),
+      );
     });
 
     test('un token rechazado no identifica a nadie', () async {
