@@ -258,12 +258,30 @@ void main() {
       fixture.mode = FixtureMode.noIds;
       (fixture.rows.values.last['metadata'] as Map)['rutealoConditions'] = null;
       expect((await save()).$1, 503);
-      expect(fixture.rows.keys.single, original);
+      expect(fixture.rows.containsKey(original), isTrue);
+      expect(fixture.rows, hasLength(2));
       fixture.mode = FixtureMode.normal;
       expect((await save()).$1, 200);
       expect(fixture.rows, hasLength(1));
     },
   );
+
+  test('los fallos consecutivos no superan el límite de olvidar', () async {
+    Future<(int, Map<String, Object?>)> save() => call(
+      'PUT',
+      token: 'token-ana',
+      body: {'consent': true, 'conditions': _conditions},
+    );
+    expect((await save()).$1, 200);
+    fixture.mode = FixtureMode.failingDeletes;
+    for (var i = 0; i < 4; i++) {
+      expect((await save()).$1, 503);
+    }
+    expect(fixture.rows, hasLength(3));
+    fixture.mode = FixtureMode.normal;
+    expect((await call('DELETE', token: 'token-ana')).$1, 200);
+    expect(fixture.rows, isEmpty);
+  });
 
   test('si el borrado falla, olvidar no se confirma', () async {
     await call(

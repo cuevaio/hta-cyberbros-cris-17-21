@@ -25,7 +25,9 @@ seguida y total, taxi puente y prioridad) en [Atomic Memory](https://docs.atomic
   Al corregir se conserva el id anterior en `metadata.rutealoPreviousId`. Si queda una copia
   tras un fallo, el siguiente intento verifica la cuenta, `source_site` y `externalId` antes
   de completar el borrado pendiente. Esto requiere que el proveedor devuelva los metadatos y
-  el registro más reciente. No garantiza la recuperación de copias anteriores a este cambio
+  el registro más reciente. El reintento comprueba el reemplazo antes de borrar las copias,
+  de la más antigua a la más nueva. Si ya hay tres, se rechaza otra escritura con `503`
+  para no superar el máximo que puede borrar «Olvidar». No garantiza la recuperación de copias anteriores a este cambio
   ni de escrituras concurrentes. El plazo impide iniciar pasos nuevos, pero una operación
   ya enviada puede completarse en el servidor.
 * **La clave no sale a otro destino:** ninguna solicitud sigue redirecciones (un `3xx` es un fallo).

@@ -161,28 +161,29 @@ final class AtomicMemoryStore {
   }
 
   Future<void> save(String subject, TripConditions conditions) async {
-    var previous = await _byExternalId(subject);
-    // Si falló el borrado tras guardar, resolverlo antes de crear otra copia.
-    // Nunca borrar por un id de los metadatos sin comprobar su procedencia.
-    final pending = previous?.previousId;
-    if (previous != null && pending != null && pending != previous.id) {
+    final previous = await _byExternalId(subject);
+    // Comprobar la cadena antes de escribir. Reservar una de las tres
+    // plazas de forget para el nuevo registro si falla otro borrado.
+    final prior = <String>{if (previous != null) previous.id};
+    var cursor = previous;
+    while (cursor != null) {
+      final pending = cursor.previousId;
+      if (pending == null || pending == cursor.id) break;
       if (pending is! String ||
-          !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(pending)) {
+          !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(pending) ||
+          prior.contains(pending)) {
         throw const MemoryUnavailable('invalid_predecessor');
       }
       final older = await _byId(subject, pending);
-      if (older != null) {
-        if (!previous.ownedTrip || older.id != pending || !older.ownedTrip) {
-          throw const MemoryUnavailable('invalid_predecessor');
-        }
-        // La corrección interrumpida nunca se confirmó. Conservar el original
-        // hasta verificar la nueva escritura, incluso si el reintento falla.
-        if (older.conditions == null) {
-          throw const MemoryUnavailable('invalid_record');
-        }
-        await _deleteConfirmed(subject, previous.id);
-        previous = older;
+      if (older == null) break;
+      if (!cursor.ownedTrip ||
+          older.id != pending ||
+          !older.ownedTrip ||
+          prior.length >= 2) {
+        throw const MemoryUnavailable('invalid_predecessor');
       }
+      prior.add(pending);
+      cursor = older;
     }
 
     final response = await _send('POST', '/v1/memories/ingest/quick', {
@@ -214,8 +215,10 @@ final class AtomicMemoryStore {
     }
     if (newId == null) throw const MemoryUnavailable('readback_mismatch');
 
-    if (previous != null && previous.id != newId) {
-      await _deleteConfirmed(subject, previous.id);
+    // Nunca borrar antes de verificar el reemplazo. El orden mantiene
+    // enlazados los registros pendientes si se interrumpe el proceso.
+    for (final id in prior.toList().reversed) {
+      if (id != newId) await _deleteConfirmed(subject, id);
     }
 
     final current = await _byExternalId(subject);
