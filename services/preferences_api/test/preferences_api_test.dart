@@ -266,6 +266,60 @@ void main() {
     },
   );
 
+  test(
+    'una corrección se recupera de dos borrados fallidos sin olvidar',
+    () async {
+      Future<(int, Map<String, Object?>)> save(int cents) => call(
+        'PUT',
+        token: 'token-ana',
+        body: {
+          'consent': true,
+          'conditions': {..._conditions, 'budgetCents': cents},
+        },
+      );
+      expect((await save(800)).$1, 200);
+      fixture.mode = FixtureMode.failingDeletes;
+      expect((await save(700)).$1, 503);
+      expect((await save(600)).$1, 503);
+      expect(fixture.rows, hasLength(3));
+      fixture.mode = FixtureMode.normal;
+      expect((await save(500)).$1, 200);
+      expect(fixture.rows, hasLength(1));
+      expect((await call('GET', token: 'token-ana')).$2['conditions'], {
+        ..._conditions,
+        'budgetCents': 500,
+      });
+    },
+  );
+
+  for (final count in [3, 4]) {
+    test(
+      'no desconecta registros ni elimina la única copia legible ($count)',
+      () async {
+        for (var i = 0; i < count; i++) {
+          fixture.rows['m$i'] = {
+            'id': 'm$i',
+            'user_id': memorySubjectFor('uid-ana'),
+            'source_site': AtomicMemoryStore.sourceSite,
+            'metadata': {
+              'externalId': AtomicMemoryStore.externalId,
+              if (i > 0) 'rutealoPreviousId': 'm${i - 1}',
+              if (count == 4 || i == 0) 'rutealoConditions': _conditions,
+            },
+          };
+        }
+        final ids = fixture.rows.keys.toList();
+        final (status, _) = await call(
+          'PUT',
+          token: 'token-ana',
+          body: {'consent': true, 'conditions': _conditions},
+        );
+        expect(status, 503);
+        expect(fixture.rows.keys, orderedEquals(ids));
+      },
+    );
+  }
+
   test('los fallos consecutivos no superan el límite de olvidar', () async {
     Future<(int, Map<String, Object?>)> save() => call(
       'PUT',

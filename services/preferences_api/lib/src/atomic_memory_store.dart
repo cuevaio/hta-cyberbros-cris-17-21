@@ -176,11 +176,25 @@ final class AtomicMemoryStore {
       }
       final older = await _byId(subject, pending);
       if (older == null) break;
-      if (!cursor.ownedTrip ||
-          older.id != pending ||
-          !older.ownedTrip ||
-          prior.length >= 2) {
+      if (!cursor.ownedTrip || older.id != pending || !older.ownedTrip) {
         throw const MemoryUnavailable('invalid_predecessor');
+      }
+      if (prior.length == 2) {
+        final tail = older.previousId;
+        if (tail != null && tail != older.id) {
+          if (tail is! String ||
+              !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(tail) ||
+              await _byId(subject, tail) != null) {
+            throw const MemoryUnavailable('invalid_predecessor');
+          }
+        }
+        // La cadena está llena. Solo liberar la copia más antigua si
+        // queda una versión legible y confirmada en la cuenta.
+        if (previous?.conditions == null && cursor.conditions == null) {
+          throw const MemoryUnavailable('invalid_record');
+        }
+        await _deleteConfirmed(subject, pending);
+        break;
       }
       prior.add(pending);
       cursor = older;
